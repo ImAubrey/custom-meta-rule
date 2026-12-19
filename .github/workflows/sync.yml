@@ -1,0 +1,48 @@
+name: Mirror legacy Meta subscriptions
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: '43 1 * * *'
+  push:
+    branches: [main]
+    paths: [.github/workflows/sync.yml]
+
+permissions:
+  contents: write
+concurrency:
+  group: sync-legacy-meta
+  cancel-in-progress: false
+
+jobs:
+  mirror:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/checkout@v5
+        with:
+          repository: ImAubrey/v2ray-rules-dat
+          ref: master
+          path: source
+          sparse-checkout: rules/compat
+          persist-credentials: false
+      - name: Verify and synchronize both subscription files
+        shell: bash
+        run: |
+          set -euo pipefail
+          files=(category-bank-jp.lists cdn-list.list)
+          for file in "${files[@]}"; do
+            test -s "source/rules/compat/$file" && test ! -L "source/rules/compat/$file" || exit 1
+            install -m 0644 "source/rules/compat/$file" "$file"
+          done
+          grep -q '^+\.' category-bank-jp.lists
+          grep -q '^DOMAIN-' cdn-list.list
+          git add -- "${files[@]}"
+          if git diff --cached --quiet; then
+            echo "Subscriptions already match the source"
+            exit 0
+          fi
+          git -c user.name='github-actions[bot]' -c user.email='41898282+github-actions[bot]@users.noreply.github.com' \
+            commit -m "Mirror Meta subscriptions from $(git -C source rev-parse --short HEAD)"
+          git push origin HEAD:refs/heads/main
